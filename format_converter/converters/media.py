@@ -30,7 +30,7 @@ VIDEO_EXTENSIONS = {
     ".webm",
     ".wmv",
 }
-ANIMATED_IMAGE_EXTENSIONS = {".avif", ".gif", ".png", ".webp"}
+ANIMATED_IMAGE_EXTENSIONS = {".apng", ".avif", ".gif", ".png", ".webp"}
 
 _AUDIO_TARGETS = {
     "MP3": (".mp3", ("-vn", "-c:a", "libmp3lame", "-q:a", "2"), "libmp3lame"),
@@ -130,10 +130,6 @@ def _available_encoders() -> frozenset[str]:
             and line.lstrip().startswith(("V", "A", "S"))
         )
     )
-
-
-def has_ffmpeg() -> bool:
-    return ffmpeg_path() is not None
 
 
 @lru_cache(maxsize=128)

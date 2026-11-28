@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from converter import FORMATS
-from format_wheel import available_formats, format_at
+from format_converter.conversion import FORMATS, available_formats
+from format_converter.ui.format_wheel import format_at
 
 
 class FormatWheelTests(unittest.TestCase):

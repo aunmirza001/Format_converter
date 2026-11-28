@@ -5,19 +5,20 @@ from pathlib import Path
 from PIL import Image
 Image.init()
 
-from office_converter import (
+from .converters.office import (
     POWERPOINT_EXTENSIONS,
     WORD_EXTENSIONS,
     has_excel,
 )
-from document_converter import (
+from .converters.documents import (
     CSV_EXTENSIONS,
     PPTX_TEXT_EXTENSIONS,
     SPREADSHEET_EXTENSIONS,
     TEXT_EXTENSIONS,
     convert_document,
 )
-from media_converter import (
+from .converters.media import (
+    ANIMATED_IMAGE_EXTENSIONS,
     AUDIO_EXTENSIONS,
     VIDEO_EXTENSIONS,
     available_animation_formats,
@@ -26,59 +27,10 @@ from media_converter import (
     is_audio_extension,
     is_video_extension,
 )
+from .formats import FORMATS, IMAGE_FORMATS
+from .paths import available_path as _available_path, output_path as _output_path
 
 
-IMAGE_FORMATS = {
-    "PNG": ("PNG", ".png"),
-    "JPEG": ("JPEG", ".jpg"),
-    "AVIF": ("AVIF", ".avif"),
-    "GIF": ("GIF", ".gif"),
-    "ICO": ("ICO", ".ico"),
-    "ICNS": ("ICNS", ".icns"),
-    "EPS": ("EPS", ".eps"),
-    "PDF": ("PDF", ".pdf"),
-    "WEBP": ("WEBP", ".webp"),
-    "BMP": ("BMP", ".bmp"),
-    "TIFF": ("TIFF", ".tiff"),
-}
-FORMATS = {
-    **IMAGE_FORMATS,
-    "JPG": ("JPEG", ".jpg"),
-    "SVG": ("SVG", ".svg"),
-    "PDFs": ("PDF", ".pdf"),
-    "DOCX": ("DOCX", ".docx"),
-    "PPTX": ("PPTX", ".pptx"),
-    "HTML": ("HTML", ".html"),
-    "TXT": ("TXT", ".txt"),
-    "RTF": ("RTF", ".rtf"),
-    "ODT": ("ODT", ".odt"),
-    "CSV": ("CSV", ".csv"),
-    "TSV": ("TSV", ".tsv"),
-    "XLSX": ("XLSX", ".xlsx"),
-    "XLS": ("XLS", ".xls"),
-    "ODS": ("ODS", ".ods"),
-    "JSON": ("JSON", ".json"),
-    "XML": ("XML", ".xml"),
-    "MD": ("MD", ".md"),
-    "COMPRESS": ("WEBP", ".webp"),
-    "ZIP": ("ZIP", ".zip"),
-    "MP3": ("MP3", ".mp3"),
-    "WAV": ("WAV", ".wav"),
-    "FLAC": ("FLAC", ".flac"),
-    "AAC": ("AAC", ".aac"),
-    "OGG": ("OGG", ".ogg"),
-    "M4A": ("M4A", ".m4a"),
-    "AIFF": ("AIFF", ".aiff"),
-    "WMA": ("WMA", ".wma"),
-    "MP4": ("MP4", ".mp4"),
-    "MKV": ("MKV", ".mkv"),
-    "MOV": ("MOV", ".mov"),
-    "AVI": ("AVI", ".avi"),
-    "WEBM": ("WEBM", ".webm"),
-    "WMV": ("WMV", ".wmv"),
-    "FLV": ("FLV", ".flv"),
-    "APNG": ("APNG", ".png"),
-}
 _IMAGE_EXTENSION_FORMATS = {
     extension.casefold(): format_name
     for extension, format_name in Image.registered_extensions().items()
@@ -108,7 +60,12 @@ IMAGE_OUTPUT_FORMATS = (
 
 
 def _is_animated_image(source: Path) -> bool:
-    if source.suffix.casefold() not in IMAGE_INPUT_EXTENSIONS or not source.is_file():
+    extension = source.suffix.casefold()
+    if (
+        extension not in ANIMATED_IMAGE_EXTENSIONS
+        or extension not in IMAGE_INPUT_EXTENSIONS
+        or not source.is_file()
+    ):
         return False
     try:
         with Image.open(source) as image:
@@ -119,7 +76,8 @@ def _is_animated_image(source: Path) -> bool:
 
 def _formats_for_source(source: Path, file_count: int) -> list[str]:
     extension = source.suffix.casefold()
-    if extension in IMAGE_INPUT_EXTENSIONS:
+    category = _category_for_extension(extension)
+    if category == "image":
         input_format = _IMAGE_EXTENSION_FORMATS[extension]
         formats = [
             name for name in IMAGE_OUTPUT_FORMATS
@@ -141,7 +99,7 @@ def _formats_for_source(source: Path, file_count: int) -> list[str]:
                 name for name in available_animation_formats() if name not in formats
             )
         return formats
-    if extension in WORD_EXTENSIONS:
+    if category == "word":
         formats = [
             "PDF", "PDFs", "HTML", "TXT", "RTF", "ODT", "MD", "JPG", "PNG", "ZIP"
         ]
@@ -152,17 +110,17 @@ def _formats_for_source(source: Path, file_count: int) -> list[str]:
             if name != "PDFs" and (extension != ".odt" or name != "ODT")
         ]
         return formats
-    if extension in POWERPOINT_EXTENSIONS:
+    if category == "powerpoint":
         formats = ["PDF", "JPG", "PNG", "ZIP"]
         if extension in PPTX_TEXT_EXTENSIONS:
             formats.insert(1, "TXT")
         return formats
-    if extension in PDF_INPUT_EXTENSIONS:
+    if category == "pdf":
         return [
             "DOCX", "PPTX", "HTML", "TXT", "RTF", "ODT", "JPG", "PNG",
             "WEBP", "TIFF", "SVG", "ZIP",
         ]
-    if extension in SPREADSHEET_EXTENSIONS:
+    if category == "spreadsheet":
         if extension in {".ods", ".ots"} and not has_excel():
             return ["ZIP"]
         formats = ["TXT", "CSV", "TSV", "HTML", "PDF", "JSON", "XML"]
@@ -175,14 +133,14 @@ def _formats_for_source(source: Path, file_count: int) -> list[str]:
                 formats.append("ODS")
         formats.append("ZIP")
         return formats
-    if extension in CSV_EXTENSIONS:
+    if category == "csv":
         formats = ["TXT", "XLSX", "HTML", "PDF", "JSON", "XML"]
         formats.append("TSV" if extension == ".csv" else "CSV")
         if has_excel():
             formats.extend(["XLS", "ODS"])
         formats.append("ZIP")
         return formats
-    if extension in TEXT_EXTENSIONS:
+    if category == "text":
         formats = [
             "PDF", "HTML", "DOCX", "RTF", "ODT", "CSV", "TSV", "XLSX",
             "JSON", "XML", "MD", "ZIP",
@@ -196,9 +154,9 @@ def _formats_for_source(source: Path, file_count: int) -> list[str]:
         if extension == ".xml":
             formats.remove("XML")
         return formats
-    if is_audio_extension(extension):
+    if category == "audio":
         return [*available_media_formats(extension, source), "ZIP"]
-    if is_video_extension(extension):
+    if category == "video":
         return [*available_media_formats(extension, source), "ZIP"]
     return ["ZIP"]
 
@@ -249,27 +207,6 @@ def available_formats(sources: list[str | Path]) -> list[str]:
         if "PDFs" in common:
             common.remove("PDFs")
     return common
-
-
-def _available_path(directory: Path, stem: str, extension: str) -> Path:
-    candidate = directory / f"{stem}{extension}"
-    if not candidate.exists():
-        return candidate
-
-    index = 1
-    while True:
-        suffix = " (converted)" if index == 1 else f" (converted {index - 1})"
-        candidate = directory / f"{stem}{suffix}{extension}"
-        if not candidate.exists():
-            return candidate
-        index += 1
-
-
-def _output_path(source: Path, extension: str) -> Path:
-    candidate = source.with_suffix(extension)
-    if candidate.resolve() == source.resolve() or candidate.exists():
-        return _available_path(source.parent, source.stem, extension)
-    return candidate
 
 
 def _open_static_image(source: Path) -> Image.Image:
@@ -356,21 +293,14 @@ def convert_image(source: str | Path, target_format: str) -> Path:
     if not source_path.is_file():
         raise FileNotFoundError(f"File not found: {source_path}")
 
-    if format_name in (
-        "ZIP", "PDFS", "DOCX", "PPTX", "HTML", "TXT", "CSV", "XLSX",
-        "MP3", "WAV", "FLAC", "AAC", "OGG", "M4A", "AIFF", "WMA",
-        "MP4", "MKV", "MOV", "AVI", "WEBM", "WMV", "FLV", "APNG",
-    ):
-        raise ValueError(f"{format_name} conversion requires the file converter.")
     if format_name == "COMPRESS":
         return _compress_image(source_path)
+    if format_name not in IMAGE_FORMATS:
+        raise ValueError(f"{format_name} conversion requires the file converter.")
     if format_name == "PDF":
         return _convert_to_pdf(
             [source_path], _output_path(source_path, IMAGE_FORMATS[format_name][1])
         )
-    if format_name not in IMAGE_FORMATS:
-        raise ValueError(f"{format_name} conversion requires the file converter.")
-
     image_format, extension = IMAGE_FORMATS[format_name]
     image = _open_static_image(source_path)
 
@@ -451,7 +381,7 @@ def convert_files(
 
     if format_name == "PDF" and len(source_paths) > 1:
         if all(
-            source.suffix.casefold() in IMAGE_INPUT_EXTENSIONS
+            _category_for_extension(source.suffix.casefold()) == "image"
             for source in source_paths
         ):
             destination = _available_path(source_paths[0].parent, "images", ".pdf")
@@ -460,7 +390,7 @@ def convert_files(
             except (OSError, ValueError) as error:
                 return [], [str(error)]
         if all(
-            source.suffix.casefold() in WORD_EXTENSIONS
+            _category_for_extension(source.suffix.casefold()) == "word"
             for source in source_paths
         ):
             try:
@@ -473,6 +403,7 @@ def convert_files(
     for source in source_paths:
         try:
             extension = source.suffix.casefold()
+            category = _category_for_extension(extension)
             media_formats = set(available_media_formats(extension, source))
             if _is_animated_image(source):
                 media_formats.update(available_animation_formats())
@@ -488,126 +419,106 @@ def convert_files(
             elif format_name == "PDF":
                 converted.append(_convert_file_to_pdf(source))
             elif format_name == "TXT" and (
-                extension in TEXT_EXTENSIONS
-                | CSV_EXTENSIONS
-                | SPREADSHEET_EXTENSIONS
-                | PDF_INPUT_EXTENSIONS
-                | WORD_EXTENSIONS
-                | PPTX_TEXT_EXTENSIONS
+                category in {
+                    "text", "csv", "spreadsheet", "pdf", "word", "powerpoint"
+                }
             ):
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".txt"))
                 )
-            elif format_name == "HTML" and extension in WORD_EXTENSIONS:
-                from office_converter import convert_word_to_html
+            elif format_name == "HTML" and category == "word":
+                from .converters.office import convert_word_to_html
 
                 converted.append(
                     convert_word_to_html(source, _output_path(source, ".html"))
                 )
-            elif format_name == "HTML" and extension in PDF_INPUT_EXTENSIONS:
-                from pdf_converter import convert_pdf_to_html
+            elif format_name == "HTML" and category == "pdf":
+                from .converters.pdf import convert_pdf_to_html
 
                 converted.append(
                     convert_pdf_to_html(source, _output_path(source, ".html"))
                 )
-            elif format_name == "RTF" and extension in WORD_EXTENSIONS:
-                from office_converter import convert_word_to_rtf
+            elif format_name == "RTF" and category == "word":
+                from .converters.office import convert_word_to_rtf
 
                 converted.append(
                     convert_word_to_rtf(source, _output_path(source, ".rtf"))
                 )
-            elif format_name == "ODT" and extension in WORD_EXTENSIONS:
-                from office_converter import convert_word_to_odt
+            elif format_name == "ODT" and category == "word":
+                from .converters.office import convert_word_to_odt
 
                 converted.append(
                     convert_word_to_odt(source, _output_path(source, ".odt"))
                 )
-            elif format_name == "ODT" and extension in PDF_INPUT_EXTENSIONS:
-                from office_converter import convert_pdf_to_odt
+            elif format_name == "ODT" and category == "pdf":
+                from .converters.office import convert_pdf_to_odt
 
                 converted.append(
                     convert_pdf_to_odt(source, _output_path(source, ".odt"))
                 )
-            elif format_name == "ODT" and extension in TEXT_EXTENSIONS:
+            elif format_name == "ODT" and category == "text":
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".odt"))
                 )
-            elif format_name == "MD" and extension in WORD_EXTENSIONS:
-                from office_converter import extract_word_text
+            elif format_name == "MD" and category == "word":
+                from .converters.office import extract_word_text
 
                 markdown_text = extract_word_text(source)
                 destination = _output_path(source, ".md")
                 destination.write_text(markdown_text, encoding="utf-8")
                 converted.append(destination)
-            elif format_name == "RTF" and extension in PDF_INPUT_EXTENSIONS:
-                from office_converter import convert_pdf_to_rtf
+            elif format_name == "RTF" and category == "pdf":
+                from .converters.office import convert_pdf_to_rtf
 
                 converted.append(
                     convert_pdf_to_rtf(source, _output_path(source, ".rtf"))
                 )
-            elif format_name == "RTF" and extension in TEXT_EXTENSIONS:
+            elif format_name == "RTF" and category == "text":
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".rtf"))
                 )
-            elif format_name == "MD" and extension in TEXT_EXTENSIONS:
+            elif format_name == "MD" and category == "text":
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".md"))
                 )
             elif format_name == "HTML" and (
-                extension in TEXT_EXTENSIONS
-                | CSV_EXTENSIONS
-                | SPREADSHEET_EXTENSIONS
+                category in {"text", "csv", "spreadsheet"}
             ):
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".html"))
                 )
-            elif format_name == "DOCX" and extension in PDF_INPUT_EXTENSIONS:
-                from office_converter import convert_pdf_to_word
+            elif format_name == "DOCX" and category == "pdf":
+                from .converters.office import convert_pdf_to_word
 
                 converted.append(
                     convert_pdf_to_word(source, _output_path(source, ".docx"))
                 )
-            elif format_name in {"JPG", "PNG"} and extension in (
-                WORD_EXTENSIONS | POWERPOINT_EXTENSIONS
-            ):
+            elif format_name in {"JPG", "PNG"} and category in {"word", "powerpoint"}:
                 converted.extend(_convert_office_to_images(source, format_name))
             elif format_name in {"JPG", "PNG", "WEBP", "TIFF", "SVG"} and (
-                extension in PDF_INPUT_EXTENSIONS
+                category == "pdf"
             ):
-                from pdf_converter import convert_pdf_to_images
+                from .converters.pdf import convert_pdf_to_images
 
                 converted.extend(convert_pdf_to_images(source, format_name))
-            elif format_name == "DOCX" and extension in TEXT_EXTENSIONS:
+            elif format_name == "DOCX" and category == "text":
                 converted.extend(
                     convert_document(source, format_name, _output_path(source, ".docx"))
                 )
-            elif format_name == "PPTX" and extension in PDF_INPUT_EXTENSIONS:
-                from pdf_converter import convert_pdf_to_pptx
+            elif format_name == "PPTX" and category == "pdf":
+                from .converters.pdf import convert_pdf_to_pptx
 
                 converted.append(
                     convert_pdf_to_pptx(source, _output_path(source, ".pptx"))
                 )
             elif format_name in (
                 "CSV", "TSV", "XLSX", "XLS", "ODS", "JSON", "XML"
-            ) and (
-                extension in TEXT_EXTENSIONS
-                | CSV_EXTENSIONS
-                | SPREADSHEET_EXTENSIONS
-            ):
-                output_extension = {
-                    "CSV": ".csv",
-                    "TSV": ".tsv",
-                    "XLSX": ".xlsx",
-                    "XLS": ".xls",
-                    "ODS": ".ods",
-                    "JSON": ".json",
-                    "XML": ".xml",
-                }[format_name]
+            ) and category in {"text", "csv", "spreadsheet"}:
                 converted.extend(
                     convert_document(
                         source,
                         format_name,
-                        _output_path(source, output_extension),
+                        _output_path(source, FORMATS[format_name][1]),
                     )
                 )
             else:
@@ -619,21 +530,22 @@ def convert_files(
 
 def _convert_file_to_pdf(source: Path) -> Path:
     extension = source.suffix.casefold()
-    if extension in IMAGE_INPUT_EXTENSIONS:
+    category = _category_for_extension(extension)
+    if category == "image":
         return convert_image(source, "PDF")
-    if extension in WORD_EXTENSIONS | POWERPOINT_EXTENSIONS:
-        from office_converter import convert_office_to_pdf
+    if category in {"word", "powerpoint"}:
+        from .converters.office import convert_office_to_pdf
 
         return convert_office_to_pdf(source, _output_path(source, ".pdf"))
-    if extension in SPREADSHEET_EXTENSIONS | CSV_EXTENSIONS | TEXT_EXTENSIONS:
+    if category in {"spreadsheet", "csv", "text"}:
         return convert_document(source, "PDF", _output_path(source, ".pdf"))[0]
     raise ValueError(f"{source.name}: PDF conversion isn't supported for this file type.")
 
 
 def _convert_office_to_images(source: Path, target_format: str) -> list[Path]:
     import tempfile
-    from office_converter import convert_office_to_pdf
-    from pdf_converter import convert_pdf_to_images
+    from .converters.office import convert_office_to_pdf
+    from .converters.pdf import convert_pdf_to_images
 
     with tempfile.TemporaryDirectory(prefix="format-converter-") as temp_dir:
         pdf_path = convert_office_to_pdf(source, Path(temp_dir) / "document.pdf")
@@ -648,7 +560,7 @@ def _convert_office_to_images(source: Path, target_format: str) -> list[Path]:
 def _combine_word_files_to_pdf(sources: list[Path]) -> Path:
     import tempfile
     import pymupdf
-    from office_converter import convert_office_to_pdf
+    from .converters.office import convert_office_to_pdf
 
     destination = _available_path(sources[0].parent, "documents", ".pdf")
     with tempfile.TemporaryDirectory(prefix="format-converter-") as temp_dir:

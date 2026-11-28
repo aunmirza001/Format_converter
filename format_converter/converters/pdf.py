@@ -2,19 +2,8 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
-
-def _available_path(directory: Path, stem: str, extension: str) -> Path:
-    candidate = directory / f"{stem}{extension}"
-    if not candidate.exists():
-        return candidate
-
-    index = 1
-    while True:
-        suffix = " (converted)" if index == 1 else f" (converted {index - 1})"
-        candidate = directory / f"{stem}{suffix}{extension}"
-        if not candidate.exists():
-            return candidate
-        index += 1
+from ..formats import FORMATS
+from ..paths import available_path as _available_path
 
 
 def convert_pdf_to_html(source: Path, destination: Path) -> Path:
@@ -40,25 +29,6 @@ def convert_pdf_to_html(source: Path, destination: Path) -> Path:
     return destination
 
 
-def convert_pdf_to_pngs(source: Path) -> list[Path]:
-    import pymupdf
-
-    outputs = []
-    with pymupdf.open(source) as document:
-        if document.page_count == 0:
-            raise ValueError(f"{source.name}: PDF has no pages.")
-        for index, page in enumerate(document, start=1):
-            output = _available_path(
-                source.parent,
-                f"{source.stem}-page-{index:03d}",
-                ".png",
-            )
-            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
-            pixmap.save(output)
-            outputs.append(output)
-    return outputs
-
-
 def convert_pdf_to_images(
     source: Path,
     target_format: str,
@@ -69,12 +39,8 @@ def convert_pdf_to_images(
     from PIL import Image
 
     image_formats = {
-        "JPG": ("JPEG", ".jpg"),
-        "JPEG": ("JPEG", ".jpg"),
-        "PNG": ("PNG", ".png"),
-        "WEBP": ("WEBP", ".webp"),
-        "TIFF": ("TIFF", ".tiff"),
-        "BMP": ("BMP", ".bmp"),
+        name: FORMATS[name]
+        for name in ("JPG", "JPEG", "PNG", "WEBP", "TIFF", "BMP")
     }
     format_name = target_format.upper()
     directory = output_directory or source.parent

@@ -11,8 +11,8 @@ import tkinter as tk
 from tkinter import messagebox
 from tkinterdnd2 import DND_FILES
 
-from converter import FORMATS
-from format_wheel import format_at
+from ..formats import FORMATS
+from .format_wheel import format_at
 
 
 if sys.platform != "win32":

@@ -1,4 +1,5 @@
 import csv
+import json
 import random
 import re
 import subprocess
@@ -12,8 +13,13 @@ import pymupdf
 from PIL import Image
 from docx import Document
 
-from converter import IMAGE_FORMATS, available_formats, convert_files, convert_image
-from media_converter import ffmpeg_path
+from format_converter.conversion import (
+    IMAGE_FORMATS,
+    available_formats,
+    convert_files,
+    convert_image,
+)
+from format_converter.converters.media import ffmpeg_path
 
 
 class ConvertImageTests(unittest.TestCase):
@@ -255,6 +261,20 @@ class ConvertImageTests(unittest.TestCase):
         self.assertIn("<sheet", xml_outputs[0].read_text(encoding="utf-8"))
         self.assertIn("Name\tValue", tsv_outputs[0].read_text(encoding="utf-8-sig"))
 
+    def test_round_trips_converter_workbook_xml_to_csv(self) -> None:
+        source = self.directory / "table.csv"
+        source.write_text("Name,Value\nAda,10\nLin,12\n", encoding="utf-8")
+
+        xml_outputs, xml_failures = convert_files([source], "XML")
+        csv_outputs, csv_failures = convert_files(xml_outputs, "CSV")
+
+        self.assertEqual(xml_failures + csv_failures, [])
+        with csv_outputs[0].open(encoding="utf-8-sig", newline="") as file:
+            self.assertEqual(
+                list(csv.reader(file)),
+                [["Name", "Value"], ["Ada", "10"], ["Lin", "12"]],
+            )
+
     def test_converts_json_and_markdown_to_other_data_formats(self) -> None:
         source = self.directory / "records.json"
         source.write_text('{"rows":[{"Name":"Ada","Value":10}]}', encoding="utf-8")
@@ -266,11 +286,30 @@ class ConvertImageTests(unittest.TestCase):
         html_outputs, html_failures = convert_files([markdown], "HTML")
 
         self.assertEqual(csv_failures + xml_failures + html_failures, [])
-        self.assertIn("Ada", csv_outputs[0].read_text(encoding="utf-8-sig"))
+        with csv_outputs[0].open(encoding="utf-8-sig", newline="") as file:
+            self.assertEqual(list(csv.reader(file)), [["Name", "Value"], ["Ada", "10"]])
         self.assertIn("<data>", xml_outputs[0].read_text(encoding="utf-8"))
         html = html_outputs[0].read_text(encoding="utf-8")
         self.assertIn("<h1>A title</h1>", html)
         self.assertIn("<strong>Bold</strong>", html)
+
+    def test_json_and_csv_preserve_nested_records_and_duplicate_headers(self) -> None:
+        json_source = self.directory / "nested.json"
+        json_source.write_text(
+            '{"rows":[{"Name":"Ada","Value":10}]}',
+            encoding="utf-8",
+        )
+        csv_outputs, csv_failures = convert_files([json_source], "CSV")
+
+        duplicate_source = self.directory / "duplicate.csv"
+        duplicate_source.write_text("Name,Name\nAda,Grace\n", encoding="utf-8")
+        json_outputs, json_failures = convert_files([duplicate_source], "JSON")
+
+        self.assertEqual(csv_failures + json_failures, [])
+        with csv_outputs[0].open(encoding="utf-8-sig", newline="") as file:
+            self.assertEqual(list(csv.reader(file)), [["Name", "Value"], ["Ada", "10"]])
+        data = json.loads(json_outputs[0].read_text(encoding="utf-8"))
+        self.assertEqual(data["duplicate"][0], {"Name": "Ada", "Name_2": "Grace"})
 
     def test_extracts_selectable_pdf_text_to_txt(self) -> None:
         source = self.directory / "readable.pdf"
@@ -373,6 +412,13 @@ class ConvertImageTests(unittest.TestCase):
         self.assertIn("MP4", formats)
         self.assertIn("WEBM", formats)
         self.assertIn("APNG", formats)
+
+    def test_animated_tiff_does_not_offer_unsupported_video_targets(self) -> None:
+        source = self.directory / "animated.tiff"
+        frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+        frames[0].save(source, save_all=True, append_images=frames[1:])
+
+        self.assertNotIn("MP4", available_formats([source]))
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_converts_audio_with_ffmpeg(self) -> None:

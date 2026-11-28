@@ -1,7 +1,7 @@
 import math
 from collections.abc import Sequence
 
-from converter import FORMATS, available_formats
+from ..formats import FORMATS
 
 
 def format_at(

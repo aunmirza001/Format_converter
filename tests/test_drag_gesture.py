@@ -2,7 +2,7 @@ import queue
 import math
 import unittest
 
-from drag_gesture import (
+from format_converter.ui.drag_gesture import (
     CtrlDragHook,
     _rounded_wedge_points,
     _WM_LBUTTONDOWN,

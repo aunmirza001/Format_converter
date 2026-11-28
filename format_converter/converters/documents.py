@@ -10,6 +10,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree
 
+from ..paths import available_path as _available_path
+
 
 SPREADSHEET_EXTENSIONS = {
     ".xls",
@@ -133,7 +135,7 @@ def _spreadsheet_tables(source: Path) -> list[tuple[str, list[list[str]]]]:
             tables.append((sheet.name, rows))
         return tables
     if extension in {".ods", ".ots"}:
-        from office_converter import read_spreadsheet_with_excel
+        from .office import read_spreadsheet_with_excel
 
         return read_spreadsheet_with_excel(source)
 
@@ -180,15 +182,23 @@ def _tables_as_html(tables: list[tuple[str, list[list[str]]]]) -> str:
     )
 
 
+def _unique_headers(values: list[str]) -> list[str]:
+    headers = []
+    for index, value in enumerate(values, start=1):
+        base = value.strip() or f"Column {index}"
+        header = base
+        suffix = 2
+        while header in headers:
+            header = f"{base}_{suffix}"
+            suffix += 1
+        headers.append(header)
+    return headers
+
+
 def _rows_as_records(rows: list[list[str]]) -> list[dict[str, str]]:
     if not rows:
         return []
-    headers = []
-    for index, value in enumerate(rows[0], start=1):
-        header = value.strip() or f"Column {index}"
-        if header in headers:
-            header = f"{header}_{index}"
-        headers.append(header)
+    headers = _unique_headers(rows[0])
     return [
         {
             header: row[index] if index < len(row) else ""
@@ -337,7 +347,7 @@ def _extract_text(source: Path) -> str:
         if not text.strip():
             raise ValueError(f"{source.name}: no slide text was found.")
         return text
-    from office_converter import WORD_EXTENSIONS, extract_word_text
+    from .office import WORD_EXTENSIONS, extract_word_text
 
     if extension in WORD_EXTENSIONS:
         text = extract_word_text(source)
@@ -397,10 +407,40 @@ def _text_as_rtf(text: str) -> str:
 def _json_text_to_rows(text: str) -> list[list[str]]:
     data = json.loads(text)
     if isinstance(data, list) and all(isinstance(item, dict) for item in data):
-        headers = list(dict.fromkeys(key for item in data for key in item))
+        record_groups = [("", data)]
+        include_group = False
+    elif isinstance(data, dict):
+        record_groups = [
+            (str(name), values)
+            for name, values in data.items()
+            if isinstance(values, list)
+            and all(isinstance(item, dict) for item in values)
+        ]
+        if not record_groups or len(record_groups) != len(data):
+            record_groups = []
+        include_group = len(record_groups) > 1
+    else:
+        record_groups = []
+        include_group = False
+
+    if record_groups:
+        record_keys = list(dict.fromkeys(
+            key for _, group in record_groups for item in group for key in item
+        ))
+        headers = _unique_headers(
+            (["Sheet"] if include_group else []) + record_keys
+        )
         return [headers] + [
-            [str(item.get(key, "")) for key in headers]
-            for item in data
+            ([name] if include_group else [])
+            + [
+                json.dumps(item[key], ensure_ascii=False)
+                if isinstance(item.get(key), (dict, list))
+                else "" if item.get(key) is None
+                else str(item.get(key, ""))
+                for key in record_keys
+            ]
+            for name, group in record_groups
+            for item in group
         ]
     if isinstance(data, dict):
         return [["Key", "Value"]] + [
@@ -418,21 +458,48 @@ def _json_text_to_rows(text: str) -> list[list[str]]:
 def _xml_text_to_rows(text: str) -> list[list[str]]:
     root = ElementTree.fromstring(text)
     children = list(root)
+    if root.tag == "workbook":
+        sheets = root.findall("sheet")
+        column_headers = list(dict.fromkeys(
+            header
+            for sheet in sheets
+            for row in sheet.findall("row")[:1]
+            for header in _unique_headers([
+                cell.attrib.get("name", cell.tag) for cell in list(row)
+            ])
+        ))
+        headers = _unique_headers(
+            (["Sheet"] if len(sheets) > 1 else []) + column_headers
+        )
+        include_sheet = len(sheets) > 1
+        rows = [headers] if column_headers else []
+        for sheet in sheets:
+            for row in sheet.findall("row"):
+                cells = list(row)
+                row_headers = _unique_headers([
+                    cell.attrib.get("name", cell.tag) for cell in cells
+                ])
+                values = {
+                    name: cell.text or ""
+                    for name, cell in zip(row_headers, cells)
+                }
+                rows.append(
+                    ([sheet.attrib.get("name", "")] if include_sheet else [])
+                    + [values.get(name, "") for name in column_headers]
+                )
+        return rows
     if not children:
         return [["Value"], [root.text or ""]]
-    headers = list(dict.fromkeys(
-        child_name
-        for item in children
-        for child_name in (list(item)[index].tag for index in range(len(list(item))))
-    ))
+    child_rows = [list(item) for item in children]
+    headers = list(dict.fromkeys(child.tag for row in child_rows for child in row))
     if not headers:
         return [["Value"]] + [[item.text or ""] for item in children]
     return [headers] + [
         [
-            next((child.text or "" for child in list(item) if child.tag == header), "")
+            next((child.text or "" for child in row if child.tag == header), "")
             for header in headers
         ]
-        for item in children
+        for row in child_rows
     ]
 
 
@@ -458,13 +525,6 @@ def _html_to_markdown(source: Path) -> str:
     from markdownify import markdownify
 
     return markdownify(_read_text_file(source), heading_style="ATX").strip()
-
-
-def _write_rows_as_csv(rows: list[list[str]], destination: Path) -> Path:
-    with destination.open("w", newline="", encoding="utf-8-sig") as output:
-        writer = csv.writer(output)
-        writer.writerows(rows)
-    return destination
 
 
 def _write_rows_as_delimited(
@@ -530,19 +590,6 @@ def _write_text_as_pdf(text: str, destination: Path) -> Path:
     return destination
 
 
-def _available_path(directory: Path, stem: str, extension: str) -> Path:
-    candidate = directory / f"{stem}{extension}"
-    if not candidate.exists():
-        return candidate
-    index = 1
-    while True:
-        suffix = " (converted)" if index == 1 else f" (converted {index - 1})"
-        candidate = directory / f"{stem}{suffix}{extension}"
-        if not candidate.exists():
-            return candidate
-        index += 1
-
-
 def _safe_sheet_name(name: str) -> str:
     safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .")
     return safe or "sheet"
@@ -557,7 +604,7 @@ def convert_document(
         if format_name in {"XLS", "ODS"} or (
             format_name == "XLSX" and extension in SPREADSHEET_EXTENSIONS
         ):
-            from office_converter import convert_spreadsheet_with_excel
+            from .office import convert_spreadsheet_with_excel
 
             return [
                 convert_spreadsheet_with_excel(source, destination, format_name)
@@ -615,14 +662,14 @@ def convert_document(
     elif format_name == "RTF":
         destination.write_text(_text_as_rtf(text), encoding="utf-8")
     elif format_name == "ODT":
-        from office_converter import convert_text_to_odt
+        from .office import convert_text_to_odt
 
         convert_text_to_odt(text, destination)
     elif format_name == "MD":
         markdown_text = _html_to_markdown(source) if extension in {".htm", ".html"} else text
         destination.write_text(markdown_text, encoding="utf-8")
     elif format_name == "CSV":
-        _write_rows_as_csv(_text_as_rows(source, text), destination)
+        _write_rows_as_delimited(_text_as_rows(source, text), destination, ",")
     elif format_name == "TSV":
         _write_rows_as_delimited(_text_as_rows(source, text), destination, "\t")
     elif format_name == "XLSX":

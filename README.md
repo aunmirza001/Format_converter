@@ -71,3 +71,13 @@ file types currently only offer ZIP.
 ```powershell
 python -m unittest discover -s tests
 ```
+
+## Project layout
+
+- `format_converter/conversion.py` coordinates format discovery and conversion.
+- `format_converter/converters/` contains document, Office, PDF, and media backends.
+- `format_converter/ui/` contains the desktop UI, drag gesture, and format wheel.
+- `format_converter/windows/` contains Windows Explorer integration.
+- `format_converter/formats.py` is the canonical format-name and extension registry.
+- `format_converter/paths.py` owns output naming and collision handling.
+- `app.py` remains the launch entry point used by the installer.
