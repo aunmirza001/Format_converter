@@ -11,7 +11,15 @@ from tkinterdnd2 import TkinterDnD
 
 from ..conversion import available_formats, convert_files
 from ..formats import FORMATS
+from ..windows.clipboard_history import ClipboardEntry, ClipboardHistory
+from ..windows.clipboard_monitor import (
+    ClipboardEvent,
+    ClipboardMonitor,
+    read_clipboard_entry,
+    restore_clipboard_entry,
+)
 from ..windows.explorer_selection import selected_files_in_foreground_explorer
+from .clipboard_panel import ClipboardPanel
 from .drag_gesture import CtrlDragHook, DragFormatOverlay
 
 
@@ -115,6 +123,19 @@ class BackgroundConverter:
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
         self.root.report_callback_exception = self._report_callback_exception
         self.overlay = DragFormatOverlay(self.root, self._convert_dropped)
+        self.clipboard_history = ClipboardHistory(limit=5)
+        self.clipboard_events: queue.SimpleQueue[ClipboardEvent] = queue.SimpleQueue()
+        self.clipboard_panel = ClipboardPanel(
+            self.root,
+            self._restore_clipboard_item,
+            self._clear_clipboard_history,
+        )
+        self.clipboard_monitor = ClipboardMonitor(self.clipboard_events)
+        self.clipboard_monitor.start()
+        logging.info("Clipboard listener started; Ctrl+Shift+V registered.")
+        initial_clipboard = read_clipboard_entry()
+        if initial_clipboard is not None:
+            self.clipboard_history.add(initial_clipboard)
         self.hook = CtrlDragHook()
         self.hook.start()
         logging.info("Background listener started; low-level mouse hook installed.")
@@ -150,6 +171,7 @@ class BackgroundConverter:
         return pystray.Icon("format_converter", icon_image, "Format Converter", menu)
 
     def _process_hook_events(self) -> None:
+        self._process_clipboard_events()
         while True:
             try:
                 action, x, y = self.hook.events.get_nowait()
@@ -192,6 +214,39 @@ class BackgroundConverter:
             self.overlay.update_pointer(*self.overlay._cursor_position())
 
         self.root.after(15, self._process_hook_events)
+
+    def _process_clipboard_events(self) -> None:
+        while True:
+            try:
+                action, _, _ = self.clipboard_events.get_nowait()
+            except queue.Empty:
+                return
+            if action == "clipboard":
+                entry = read_clipboard_entry()
+                if entry is not None and self.clipboard_history.add(entry):
+                    if self.clipboard_panel.window.winfo_viewable():
+                        self.clipboard_panel.refresh(self.clipboard_history.entries)
+            elif action == "toggle":
+                if self.clipboard_panel.window.winfo_viewable():
+                    self.clipboard_panel.hide()
+                else:
+                    self.clipboard_panel.show(self.clipboard_history.entries)
+
+    def _clear_clipboard_history(self) -> None:
+        self.clipboard_history.clear()
+        self.clipboard_panel.refresh(self.clipboard_history.entries)
+        logging.info("Clipboard history cleared; current Windows clipboard unchanged.")
+
+    def _restore_clipboard_item(self, entry: ClipboardEntry) -> None:
+        try:
+            restore_clipboard_entry(entry)
+        except (OSError, ValueError) as error:
+            logging.exception("Could not restore a clipboard item.")
+            messagebox.showerror(
+                "Clipboard error",
+                f"Could not restore this item:\n{error}",
+                parent=self.root,
+            )
 
     def _show_hold_wheel(self) -> None:
         self._hold_after_id = None
@@ -247,6 +302,8 @@ class BackgroundConverter:
 
     def quit(self) -> None:
         logging.info("Background listener stopped from the tray.")
+        self.clipboard_monitor.stop()
+        self.clipboard_panel.close()
         self.hook.stop()
         self.tray.stop()
         self.root.destroy()
