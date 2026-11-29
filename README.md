@@ -67,7 +67,7 @@ required only when building the installer.
 By default this creates the standalone app folder at
 `dist\app\Format Converter`. To create the Inno Setup installer instead, run
 `.\build.ps1 -Installer`. The installer is written to
-`dist\installer\FormatConverterSetup-1.0.0.exe`. To set another version, pass
+`dist\installer\FormatConverterSetup-1.0.1.exe`. To set another version, pass
 `-Version`, for example `.\build.ps1 -Installer -Version 1.1.0`.
 
 The installer is per-user and does not require administrator privileges. It

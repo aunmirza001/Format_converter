@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageTk
 from tkinterdnd2 import COPY, DND_FILES, DND_TEXT
 
+from ..app_data import app_data_directory
 from ..windows.clipboard_history import ClipboardEntry
 
 
@@ -195,8 +196,10 @@ class ClipboardPanel:
         self.cards = tk.Frame(self.window, background=PANEL_BACKGROUND)
         self.cards.pack(fill=tk.BOTH, expand=True, padx=12, pady=(5, 4))
         self._images: list[ImageTk.PhotoImage] = []
+        clipboard_temp_directory = app_data_directory() / "Temp"
+        clipboard_temp_directory.mkdir(parents=True, exist_ok=True)
         self._drag_temp_directory = tempfile.TemporaryDirectory(
-            prefix="format-converter-clipboard-"
+            prefix="clipboard-", dir=clipboard_temp_directory
         )
         self._drag_directory = Path(self._drag_temp_directory.name)
         self.window.title("Clipboard history")

@@ -1,5 +1,4 @@
 import logging
-import os
 import queue
 import sys
 import tkinter as tk
@@ -9,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw
 from tkinterdnd2 import TkinterDnD
 
+from ..app_data import app_data_directory
 from ..conversion import available_formats, convert_files
 from ..formats import FORMATS
 from ..windows.clipboard_history import ClipboardEntry, ClipboardHistory
@@ -349,10 +349,7 @@ def _convert_files(
 
 
 def main() -> None:
-    log_directory = Path(
-        os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
-    ) / "FormatConverter"
-    log_directory.mkdir(parents=True, exist_ok=True)
+    log_directory = app_data_directory()
     logging.basicConfig(
         filename=log_directory / "app.log",
         level=logging.INFO,
