@@ -55,6 +55,27 @@ Python dependencies, registers both Windows integrations, and starts the
 listener. Keep this workspace folder in place. To remove the integrations, run
 `uninstall_context_menu.ps1`.
 
+## Build the app or installer
+
+Install 64-bit Python 3.10+ and run this from PowerShell. Inno Setup 6 is
+required only when building the installer.
+
+```powershell
+.\build.ps1
+```
+
+By default this creates the standalone app folder at
+`dist\app\Format Converter`. To create the Inno Setup installer instead, run
+`.\build.ps1 -Installer`. The installer is written to
+`dist\installer\FormatConverterSetup-1.0.0.exe`. To set another version, pass
+`-Version`, for example `.\build.ps1 -Installer -Version 1.1.0`.
+
+The installer is per-user and does not require administrator privileges. It
+adds a Start Menu shortcut and the image context-menu command; automatic
+sign-in startup and a desktop shortcut are optional setup tasks. Microsoft
+Office and FFmpeg remain external requirements for the conversions described
+above.
+
 You can open the regular converter window directly, optionally with a file:
 
 ```powershell
